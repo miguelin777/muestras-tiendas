@@ -84,21 +84,10 @@
   window.addEventListener("scroll", alBajar, { passive: true }); alBajar();
   var cortina = $(".cortina"), abre = $(".nav .nav__menu"), cierra = $(".cortina__x");
   var fondo = $$("body > *").filter(function (e) { return e !== cortina && e.tagName !== "SCRIPT"; });
-  /* foto del menú */
-  function acomoda() {
-    var caja = cortina && $("[data-sujeto]", cortina), im = caja && $("img", caja), pie = $(".cortina__pie");
-    if (!im || !im.naturalWidth) { return; }
-    var cel = window.matchMedia("(max-width: 700px)").matches, s = parseFloat(caja.getAttribute("data-sujeto").split(" ")[cel ? 0 : 1]);
-    var y = pie.offsetTop + pie.offsetHeight, alto = Math.max(cortina.clientHeight, y + 130), ancho = cortina.clientWidth;
-    var h = Math.max(alto, y / s, ancho * im.naturalHeight / im.naturalWidth);
-    caja.style.height = alto + "px"; im.style.height = h + "px"; im.style.top = Math.max(alto - h, y - s * h) + "px";
-  }
-  if (cortina) { $$("[data-sujeto] img", cortina).forEach(function (i) { i.addEventListener("load", acomoda); }); window.addEventListener("resize", acomoda); }
-  /* fin foto del menú */
   function menu(si, sinFoco) {
     if (!cortina) { return; }
     /* el menú abre justo sobre la barra, para que la X caiga donde estaba el botón */
-    if (si) { cortina.style.setProperty("--nav-y", Math.max(0, Math.round(nav.getBoundingClientRect().top)) + "px"); cortina.scrollTop = 0; acomoda(); }
+    if (si) { cortina.style.setProperty("--nav-y", Math.max(0, Math.round(nav.getBoundingClientRect().top)) + "px"); cortina.scrollTop = 0; }
     cortina.classList.toggle("abierta", si); d.body.style.overflow = si ? "hidden" : "";
     fondo.forEach(function (e) { if (si) { e.setAttribute("inert", ""); } else { e.removeAttribute("inert"); } });
     if (abre) { abre.setAttribute("aria-expanded", si ? "true" : "false"); }
