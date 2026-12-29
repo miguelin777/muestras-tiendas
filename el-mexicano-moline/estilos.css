@@ -995,3 +995,4 @@ a.rapido__c:hover{background:color-mix(in srgb,var(--acento) 22%,transparent)}
   .carta--foto .carta>.carta__f>.ops{grid-column:1/-1}
   .carta--foto .carta>.carta__f>.carta__p{justify-self:end;text-align:right}
 }
+.hero__circ img{top:var(--circ-top,-44%);height:var(--circ-alto,150%);transform:scale(var(--circ-zoom,1.1))}
