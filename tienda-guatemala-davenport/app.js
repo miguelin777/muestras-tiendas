@@ -192,12 +192,23 @@
     if (nom) { L.push((en ? "Name: " : "A nombre de ") + nom + (en ? "" : ".")); }
     return L.join("\n");
   }
+  /* La lista se queda guardada medio día en el teléfono: si se recarga o se va a marcar, ahí sigue */
+  var LISTA = "pedido-" + (T.slug || "tienda");
+  function guarda() { try { if (orden.length) { localStorage.setItem(LISTA, JSON.stringify({ t: Date.now(), l: orden.map(function (id) { return [POR[id].es, lleva[id]]; }) })); } else { localStorage.removeItem(LISTA); } } catch (e) {} }
+  function recupera() {
+    try {
+      var g = JSON.parse(localStorage.getItem(LISTA) || "null");
+      if (!g || Date.now() - g.t > 432e5) { return; }
+      g.l.forEach(function (x) { var m = MENU.filter(function (q) { return q.es === x[0]; })[0]; if (m && !lleva[m.id] && x[1] > 0) { orden.push(m.id); lleva[m.id] = Math.min(99, +x[1] || 1); } });
+    } catch (e) {}
+  }
   function pon1(id, n) {
     n = Math.max(0, Math.min(99, n));
     if (n && !lleva[id]) { orden.push(id); }
     if (!n) { orden = orden.filter(function (x) { return x !== id; }); }
     var subio = n > (lleva[id] || 0);
     if (n) { lleva[id] = n; } else { delete lleva[id]; }
+    guarda();
     var av = $("#pedidoAviso"), en = idioma === "en";
     if (av) { av.textContent = (subio ? (en ? "Added: " : "Agregado: ") : (en ? "Removed: " : "Quitado: ")) + POR[id][en ? "en" : "es"]; }
     vista();
@@ -224,15 +235,28 @@
     });
     if (enLista) { var otra = $("[" + enLista[0] + '="' + enLista[1] + '"]', lista) || $("button", lista); if (otra) { otra.focus(); } }
     $("#pedidoVacio").hidden = n > 0; lista.hidden = !n;
-    /* total: solo si todo trae precio */
+    /* total; si algo no trae precio, se suma lo demás y se dice qué falta */
     var tot = $("#pedidoTotal"), todos = n > 0 && orden.every(function (id) { return POR[id].n; });
     var falta = n > 0 && !todos; tot.hidden = !n; tot.classList.toggle("caja__total--sin", falta);
-    if (falta) { tot.textContent = en ? "The store will confirm the total." : "El total te lo confirma la tienda."; }
+    if (falta) {
+      var suma = orden.reduce(function (a, id) { return a + (POR[id].n || 0) * lleva[id]; }, 0);
+      var sin = orden.filter(function (id) { return !POR[id].n; }).map(function (id) { return POR[id][en ? "en" : "es"]; }).join(", ");
+      if (suma) {
+        tot.innerHTML = "<span>" + (en ? "So far, before tax" : "Van, sin impuestos") + "</span><b>" + dinero(suma) + "</b><small></small>";
+        $("small", tot).textContent = (en ? "Ask the price when you call: " : "Pregunta el precio al llamar: ") + sin + ".";
+      } else { tot.textContent = en ? "The store will confirm the total." : "El total te lo confirma la tienda."; }
+    }
     if (todos) { tot.innerHTML = "<span>" + (en ? "Total before tax" : "Total sin impuestos") + "</span><b>" + dinero(orden.reduce(function (a, id) { return a + POR[id].n * lleva[id]; }, 0)) + "</b>"; }
     /* avisos y accesos */
     var solo = conDias()[0];
     if (solo) { var ds = POR[solo].dias, D = en ? DIAS.en : DIAS.es; di(en ? "Weekend food is only ready from " + D[ds[0]] + " to " + D[ds[ds.length - 1]] + "." : "La comida del fin de semana sale solo de " + D[ds[0]] + " a " + D[ds[ds.length - 1]] + "."); }
-    else if (n || campo("que")) { di(""); }
+    else {
+      var fecha = "", fv = f.elements.dia.value;
+      try { fecha = fv === "" ? "" : new Intl.DateTimeFormat("en-US", { timeZone: T.zona || "America/Chicago", month: "numeric", day: "numeric" }).format(new Date(Date.now() + fv * 864e5)); } catch (e) {}
+      if (n && ["12/24", "12/25", "12/31", "1/1", "7/4"].indexOf(fecha) >= 0) { di(en ? "It is a holiday: ask about store hours when you call." : "Es día festivo: pregunta el horario al llamar."); }
+      else if (orden.some(function (id) { return POR[id].antes; })) { di(en ? "For trays, ask how many days ahead to order." : "Para las charolas, pregunta con cuántos días hay que pedirlas."); }
+      else if (n || campo("que")) { di(""); }
+    }
     var cn = $(".cortina__n"); if (cn) { cn.textContent = n; cn.hidden = !n; }
     if (flota) { $("#flotaTxt").textContent = (en ? "Your order · " : "Tu pedido · ") + n; asoma(); }
     if (cel) {
@@ -268,6 +292,7 @@
   }
 
   /* ---------- Arranque ---------- */
+  if (f) { recupera(); }
   var guardado = null; try { guardado = localStorage.getItem(LLAVE); } catch (e) {}
   var pedido = (location.search.match(/[?&]idioma=(es|en)/) || [])[1];
   pon(pedido || guardado || ((navigator.language || "es").toLowerCase().indexOf("es") === 0 ? "es" : "en"), false);
