@@ -36,7 +36,7 @@
   }
   function hora(m) {
     var h = Math.floor(m / 60) % 24, mm = m % 60, h12 = h % 12 || 12, z = (mm < 10 ? "0" : "") + mm;
-    return idioma === "en" ? h12 + ":" + z + (h < 12 ? " AM" : " PM") : h12 + ":" + z + (h < 12 ? " a. m." : " p. m.");
+    return idioma === "en" ? h12 + ":" + z + (h < 12 ? " AM" : " PM") : h12 + ":" + z + (h < 12 ? "\u00a0a.\u00a0m." : "\u00a0p.\u00a0m.");
   }
   /* "a las 8:00" pero "a la 1:00" */
   function alas(m) { return idioma === "en" ? "at " + hora(m) : ((Math.floor(m / 60) % 12 || 12) === 1 ? "a la " : "a las ") + hora(m); }
@@ -84,8 +84,21 @@
   window.addEventListener("scroll", alBajar, { passive: true }); alBajar();
   var cortina = $(".cortina"), abre = $(".nav .nav__menu"), cierra = $(".cortina__x");
   var fondo = $$("body > *").filter(function (e) { return e !== cortina && e.tagName !== "SCRIPT"; });
+  /* foto del menú */
+  function acomoda() {
+    var caja = cortina && $("[data-sujeto]", cortina), im = caja && $("img", caja), pie = $(".cortina__pie");
+    if (!im || !im.naturalWidth) { return; }
+    var cel = window.matchMedia("(max-width: 700px)").matches, s = parseFloat(caja.getAttribute("data-sujeto").split(" ")[cel ? 0 : 1]);
+    var y = pie.offsetTop + pie.offsetHeight, alto = Math.max(cortina.clientHeight, y + 130), ancho = cortina.clientWidth;
+    var h = Math.max(alto, y / s, ancho * im.naturalHeight / im.naturalWidth);
+    caja.style.height = alto + "px"; im.style.height = h + "px"; im.style.top = Math.max(alto - h, y - s * h) + "px";
+  }
+  if (cortina) { $$("[data-sujeto] img", cortina).forEach(function (i) { i.addEventListener("load", acomoda); }); window.addEventListener("resize", acomoda); }
+  /* fin foto del menú */
   function menu(si, sinFoco) {
     if (!cortina) { return; }
+    /* el menú abre justo sobre la barra, para que la X caiga donde estaba el botón */
+    if (si) { cortina.style.setProperty("--nav-y", Math.max(0, Math.round(nav.getBoundingClientRect().top)) + "px"); cortina.scrollTop = 0; acomoda(); }
     cortina.classList.toggle("abierta", si); d.body.style.overflow = si ? "hidden" : "";
     fondo.forEach(function (e) { if (si) { e.setAttribute("inert", ""); } else { e.removeAttribute("inert"); } });
     if (abre) { abre.setAttribute("aria-expanded", si ? "true" : "false"); }
@@ -136,53 +149,133 @@
     b.addEventListener("click", function () { if (gal) { gal.scrollBy({ left: (b.getAttribute("data-dir") === "-1" ? -1 : 1) * gal.clientWidth * 0.7, behavior: quieto ? "auto" : "smooth" }); } });
   });
 
-  /* ---------- Pedido para recoger: arma el mensaje, no lo manda solo ---------- */
-  var f = $("#pedidoForma"), salida = $("#pedidoVista"), sms = $("#pedidoSms"), cop = $("#pedidoCopiar"), pista = $("#pedidoPista");
+  /* ---------- Pedido para llevar: se escoge del menú, se dice cuándo y se manda ---------- */
+  var f = $("#pedidoForma"), MENU = T.menu || [], POR = {}, lleva = {}, orden = [];
+  var lista = $("#pedidoLista"), pista = $("#pedidoPista"), llega = $("#pedidoLlega"), flota = $("#flota"), cel = $(".barra-cel .fuerte");
+  var celInicio = cel && { href: cel.getAttribute("href"), txt: $("span", cel) };
+  MENU.forEach(function (m) { POR[m.id] = m; });
+  function dinero(n) { return "$" + n.toFixed(2); }
   function campo(n) { var e = f && f.elements[n]; return e ? String(e.value || "").trim() : ""; }
-  function minutos(v) { var p = v.split(":"); return p.length === 2 ? (+p[0]) * 60 + (+p[1]) : null; }
+  function piezas() { return orden.reduce(function (a, id) { return a + lleva[id]; }, 0); }
+  function horasDe(dia) { var h = (T.horarioPedido || T.horario || [])[dia]; return h ? [h[0], h[1] <= h[0] ? h[1] + 1440 : h[1]] : null; }
+  /* Horas para recoger ese día, cada media hora; hoy, solo las que faltan */
+  function ratos(k) {
+    var a = ahoraAlla(), h = horasDe((a.dia + k) % 7), r = [];
+    if (!h) { return r; }
+    var de = k === 0 ? Math.max(h[0], a.min + 30) : h[0];
+    for (var m = Math.ceil(de / 30) * 30; m <= h[1] - 30; m += 30) { r.push(m); }
+    return r;
+  }
+  function nombreDia(k, largo) {
+    var en = idioma === "en", dia = (ahoraAlla().dia + k) % 7, n = (en ? DIAS.en : DIAS.es)[dia], num = "";
+    if (k < 2) { return (en ? ["Today", "Tomorrow"] : ["Hoy", "Mañana"])[k] + (largo ? ", " + n : ""); }
+    try { num = " " + new Intl.DateTimeFormat("en-US", { timeZone: T.zona || "America/Chicago", day: "numeric" }).format(new Date(Date.now() + k * 864e5)); } catch (e) {}
+    return n.charAt(0).toUpperCase() + n.slice(1) + num;
+  }
+  function llena(sel, xs, val) {
+    sel.innerHTML = "";
+    xs.forEach(function (x) { var o = d.createElement("option"); o.value = x[0]; o.textContent = x[1]; sel.appendChild(o); });
+    if (val !== null && xs.some(function (x) { return String(x[0]) === String(val); })) { sel.value = val; }
+  }
+  /* Hay cosas que solo se hacen ciertos días (los tamales, de viernes a domingo): solo se ofrecen esos */
+  function conDias() { return orden.filter(function (id) { return POR[id].dias; }); }
+  function llenaDias() {
+    var s = f.elements.dia, antes = s.value === "" ? null : s.value, xs = [], a = ahoraAlla().dia, solo = conDias();
+    for (var k = 0; k < 8 && xs.length < 7; k++) {
+      if (ratos(k).length && solo.every(function (id) { return POR[id].dias.indexOf((a + k) % 7) >= 0; })) { xs.push([k, nombreDia(k)]); }
+    }
+    llena(s, xs, antes);
+  }
+  function llenaHoras(conserva) {
+    var s = f.elements.hora, k = +f.elements.dia.value || 0, xs = ratos(k), antes = conserva && s.value !== "" ? s.value : null;
+    if (antes === null && k > 0 && xs.indexOf(720) >= 0) { antes = 720; }                 /* otro día: propone mediodía */
+    llena(s, xs.map(function (m) { return [m, hora(m)]; }), antes);
+  }
   function mensaje() {
-    var en = idioma === "en", que = campo("que"), dia = f.elements.dia, cuando = dia.options[dia.selectedIndex].text.toLowerCase(), m = minutos(campo("hora")), nom = campo("nombre"), L = [];
-    L.push(en ? "Hi, I'd like to place a pickup order at " + T.nombre + "." : "Hola, quiero hacer un pedido para recoger en " + T.nombre + ".");
-    L.push((en ? "Order: " : "Pedido: ") + (que || (en ? "(write what you need)" : "(escribe qué vas a llevar)")));
-    L.push((en ? "Pickup: " : "Paso por él: ") + cuando + (m === null ? "" : " " + alas(m)));
-    if (nom) { L.push((en ? "Name: " : "Nombre: ") + nom); }
+    var en = idioma === "en", L = [], mas = campo("que"), nom = campo("nombre"), dia = f.elements.dia, h = f.elements.hora;
+    L.push(en ? "Hi! I'd like to order to go:" : "Hola, quiero pedir para llevar:");
+    orden.forEach(function (id) { L.push(lleva[id] + " × " + POR[id][en ? "en" : "es"]); });
+    if (mas) { L.push((en ? "Note: " : "Nota: ") + mas); }
+    if (dia.value !== "" && h.value !== "") {
+      var cu = nombreDia(+dia.value, true); cu = en ? cu : cu.charAt(0).toLowerCase() + cu.slice(1);
+      L.push(((en ? "Pickup: " : "Paso por él: ") + cu + ", " + alas(+h.value) + ".").replace(/\.\.$/, "."));
+    }
+    if (nom) { L.push((en ? "Name: " : "A nombre de ") + nom + (en ? "" : ".")); }
     return L.join("\n");
   }
-  /* Avisa si a esa hora la tienda está cerrada */
-  function revisaHora() {
-    if (!pista) { return; }
-    var m = minutos(campo("hora")), en = idioma === "en", txt = "";
-    if (m !== null && T.horario) {
-      var dia = (ahoraAlla().dia + (+f.elements.dia.value || 0)) % 7, t = tramo(dia), nombre = (en ? DIAS.en : DIAS.es)[dia];
-      if (!t) { txt = en ? "The store is closed on " + nombre + "." : "El " + nombre + " la tienda no abre."; }
-      else if (m < t[0] || m >= t[1]) { txt = en ? "The store is closed at that time. That day it is open " + hora(t[0]) + " to " + hora(t[1]) + "." : "A esa hora la tienda está cerrada. Ese día abre de " + hora(t[0]) + " a " + hora(t[1]) + "."; }
-    }
-    pista.textContent = txt; pista.hidden = !txt;
+  function pon1(id, n) {
+    n = Math.max(0, Math.min(99, n));
+    if (n && !lleva[id]) { orden.push(id); }
+    if (!n) { orden = orden.filter(function (x) { return x !== id; }); }
+    var subio = n > (lleva[id] || 0);
+    if (n) { lleva[id] = n; } else { delete lleva[id]; }
+    var av = $("#pedidoAviso"), en = idioma === "en";
+    if (av) { av.textContent = (subio ? (en ? "Added: " : "Agregado: ") : (en ? "Removed: " : "Quitado: ")) + POR[id][en ? "en" : "es"]; }
+    vista();
   }
   function vista() {
-    if (!f || !salida) { return; }
-    var m = mensaje(), vacio = !campo("que");
-    salida.textContent = m; revisaHora();
-    if (sms) { sms.setAttribute("href", "sms:" + (T.sms || "") + "?&body=" + encodeURIComponent(m)); sms.classList.toggle("apagado", vacio); sms.setAttribute("aria-disabled", vacio ? "true" : "false"); }
-    if (cop) { cop.classList.toggle("apagado", vacio); cop.setAttribute("aria-disabled", vacio ? "true" : "false"); }
-  }
-  function falta(e) { if (!campo("que")) { e.preventDefault(); f.elements.que.focus(); return true; } return false; }
-  if (f) {
-    f.addEventListener("input", vista); f.addEventListener("change", vista); f.addEventListener("submit", function (e) { e.preventDefault(); });
-    $$(".pica button", f).forEach(function (b) {
-      b.addEventListener("click", function () {
-        var t = f.elements.que, v = t.value.trim(), x = b.textContent.trim();
-        t.value = v ? v + ", " + x.toLowerCase() : x; vista(); t.focus();
-      });
+    if (!f) { return; }
+    var en = idioma === "en", n = piezas(), foco = d.activeElement, enLista = foco && lista.contains(foco) ? [foco.getAttribute("data-suma") ? "data-suma" : "data-resta", foco.getAttribute("data-suma") || foco.getAttribute("data-resta")] : null;
+    var diaAntes = f.elements.dia.value; llenaDias(); llenaHoras(f.elements.dia.value === diaAntes);
+    /* el menú: cuántos lleva cada cosa */
+    $$(".mas").forEach(function (m) {
+      var b = $("[data-suma]", m), c = b && lleva[b.getAttribute("data-suma")];
+      if (!b) { c = $$(".op", m.parentNode).reduce(function (a, o) { return a + (lleva[o.getAttribute("data-suma")] || 0); }, 0); m.classList.toggle("lleva", !!c); return; }
+      m.classList.toggle("lleva", !!c); $(".mas__n", m).textContent = c || 0;
     });
-    if (sms) { sms.addEventListener("click", falta); }
-    if (cop) {
-      cop.addEventListener("click", function (e) {
-        if (falta(e)) { return; }
-        var m = mensaje(), listo = function () { var a = cop.textContent; cop.textContent = idioma === "en" ? "Copied" : "Copiado"; setTimeout(function () { cop.textContent = a; }, 1600); };
-        if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(m).then(listo, function () {}); }
-      });
+    $$(".op").forEach(function (o) { var c = lleva[o.getAttribute("data-suma")]; o.classList.toggle("lleva", !!c); $("b", o).textContent = c ? "× " + c : ""; });
+    /* la lista del pedido */
+    lista.innerHTML = "";
+    orden.forEach(function (id) {
+      var m = POR[id], li = d.createElement("li"), nom = m[en ? "en" : "es"];
+      li.innerHTML = '<span class="lin__n"></span><span class="lin__p"></span><div class="mas lleva"><button type="button" class="mas__r" data-resta="' + id + '">&minus;</button><b class="mas__n">' + lleva[id] + '</b><button type="button" class="mas__b" data-suma="' + id + '"><i aria-hidden="true">+</i></button></div>';
+      $(".lin__n", li).textContent = nom; $(".lin__p", li).textContent = m.n ? dinero(m.n * lleva[id]) : "";
+      $(".mas__r", li).setAttribute("aria-label", (en ? "Remove one: " : "Quitar uno: ") + nom); $(".mas__b", li).setAttribute("aria-label", (en ? "Add one: " : "Agregar otro: ") + nom);
+      lista.appendChild(li);
+    });
+    if (enLista) { var otra = $("[" + enLista[0] + '="' + enLista[1] + '"]', lista) || $("button", lista); if (otra) { otra.focus(); } }
+    $("#pedidoVacio").hidden = n > 0; lista.hidden = !n;
+    /* total: solo si todo trae precio */
+    var tot = $("#pedidoTotal"), todos = n > 0 && orden.every(function (id) { return POR[id].n; });
+    var falta = n > 0 && !todos; tot.hidden = !n; tot.classList.toggle("caja__total--sin", falta);
+    if (falta) { tot.textContent = en ? "The store will confirm the total." : "El total te lo confirma la tienda."; }
+    if (todos) { tot.innerHTML = "<span>" + (en ? "Total before tax" : "Total sin impuestos") + "</span><b>" + dinero(orden.reduce(function (a, id) { return a + POR[id].n * lleva[id]; }, 0)) + "</b>"; }
+    /* avisos y accesos */
+    var solo = conDias()[0];
+    if (solo) { var ds = POR[solo].dias, D = en ? DIAS.en : DIAS.es; di(en ? "Weekend food is only ready from " + D[ds[0]] + " to " + D[ds[ds.length - 1]] + "." : "La comida del fin de semana sale solo de " + D[ds[0]] + " a " + D[ds[ds.length - 1]] + "."); }
+    else if (n || campo("que")) { di(""); }
+    var cn = $(".cortina__n"); if (cn) { cn.textContent = n; cn.hidden = !n; }
+    if (flota) { $("#flotaTxt").textContent = (en ? "Your order · " : "Tu pedido · ") + n; asoma(); }
+    if (cel) {
+      cel.setAttribute("href", n ? "#pedido" : celInicio.href); cel.classList.toggle("lleva", n > 0);
+      celInicio.txt.textContent = n ? (en ? "Your order · " : "Tu pedido · ") + n : celInicio.txt.getAttribute("data-" + idioma);
     }
+    var v = $("#pedidoVista"); if (v) { v.textContent = mensaje(); }
+  }
+  function di(txt) { if (pista) { pista.textContent = txt; pista.hidden = !txt; } }
+  /* El aviso flotante se quita cuando ya se está viendo el pedido */
+  function asoma() {
+    if (!flota || !f) { return; }
+    var r = f.getBoundingClientRect(); flota.hidden = !piezas() || (r.top < window.innerHeight * 0.85 && r.bottom > 0);
+  }
+  if (f) {
+    window.addEventListener("scroll", asoma, { passive: true });
+    d.addEventListener("click", function (e) {
+      var s = e.target.closest("[data-suma]"), r = e.target.closest("[data-resta]"), a = e.target.closest(".mas__abre");
+      if (s) { pon1(s.getAttribute("data-suma"), (lleva[s.getAttribute("data-suma")] || 0) + 1); }
+      else if (r) { pon1(r.getAttribute("data-resta"), (lleva[r.getAttribute("data-resta")] || 0) - 1); }
+      else if (a) { var o = $(".ops", a.closest(".mas").parentNode), si = o.hidden; o.hidden = !si; a.setAttribute("aria-expanded", si ? "true" : "false"); }
+    });
+    f.elements.dia.addEventListener("change", function () { llenaHoras(false); vista(); });
+    f.elements.hora.addEventListener("change", vista); f.addEventListener("input", vista);
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!piezas() && !campo("que")) { di(idioma === "en" ? "Add something from the menu first." : "Primero agrega algo del menú."); return; }
+      if (!llega) { return; }
+      if (T.sms) { location.href = "sms:" + T.sms + "?&body=" + encodeURIComponent(mensaje()); return; }
+      vista(); llega.hidden = false; llega.focus({ preventScroll: true });
+      llega.scrollIntoView({ block: "center", behavior: quieto ? "auto" : "smooth" });
+    });
   }
 
   /* ---------- Arranque ---------- */
