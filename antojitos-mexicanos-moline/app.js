@@ -82,6 +82,32 @@
   var nav = $(".nav");
   function alBajar() { if (nav) { nav.classList.toggle("solida", window.scrollY > 30); } }
   window.addEventListener("scroll", alBajar, { passive: true }); alBajar();
+  /* Secciones del menú: marca en cuál vas y deja su nombre a la vista */
+  var fila = $(".ataj__r");
+  if (fila) {
+    var saltos = $$("a", fila), partes = saltos.map(function (a) { return $(a.getAttribute("href")); }), va = -1, fija = 0, dedo = -1;
+    var marca = function (i) {
+      if (i === va) { return; }
+      va = i;
+      saltos.forEach(function (a, k) { if (k === i) { a.setAttribute("aria-current", "true"); } else { a.removeAttribute("aria-current"); } });
+      var a = saltos[i], x = a.offsetLeft - (fila.clientWidth - a.offsetWidth) / 2;
+      if (fila.scrollTo) { fila.scrollTo({ left: x, behavior: quieto ? "auto" : "smooth" }); } else { fila.scrollLeft = x; }
+    };
+    var sigue = function () {
+      if (!fila.clientWidth || Date.now() < fija) { return; }
+      /* en tableta hay dos columnas: manda la que se tocó mientras siga a la vista; si no, la primera que cruza la línea */
+      var y = fila.getBoundingClientRect().bottom + 60, ult = 0, cruza = [];
+      partes.forEach(function (p, k) { var c = p.getBoundingClientRect(); if (c.top <= y) { ult = k; if (c.bottom > y) { cruza.push(k); } } });
+      if (cruza.indexOf(dedo) < 0) { dedo = -1; }
+      marca(dedo >= 0 ? dedo : cruza.length ? cruza[0] : ult);
+    };
+    var orilla = function () { fila.classList.toggle("fin", fila.scrollLeft + fila.clientWidth > fila.scrollWidth - 6); };
+    saltos.forEach(function (a, i) { a.addEventListener("click", function () { dedo = i; marca(i); fija = Date.now() + 900; setTimeout(sigue, 950); }); });
+    window.addEventListener("scroll", sigue, { passive: true });
+    window.addEventListener("resize", function () { sigue(); orilla(); });
+    fila.addEventListener("scroll", orilla, { passive: true });
+    sigue(); orilla();
+  }
   var cortina = $(".cortina"), abre = $(".nav .nav__menu"), cierra = $(".cortina__x");
   var fondo = $$("body > *").filter(function (e) { return e !== cortina && e.tagName !== "SCRIPT"; });
   function menu(si, sinFoco) {
